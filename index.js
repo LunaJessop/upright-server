@@ -61,6 +61,11 @@ import {
   getAdminCustomerActivity,
   listAdminActivity,
 } from "./api-functions/adminActivity.js";
+import {
+  createFeedback,
+  listAdminFeedback,
+  updateAdminFeedbackStatus,
+} from "./api-functions/feedback.js";
 import { captureServerErrors } from "./lib/activityLog.js";
 import { auditAdminRequests } from "./lib/adminAudit.js";
 import { listAdminAudit } from "./api-functions/adminAudit.js";
@@ -114,6 +119,7 @@ app.post("/api/auth/forgot-password", forgotPassword);
 app.post("/api/auth/reset-password", resetPassword);
 app.post("/api/auth/logout", requireAuth, logout);
 app.get("/api/auth/me", requireAuth, getMe);
+app.post("/api/feedback", requireAuth, createFeedback);
 
 app.get("/api/onboarding/templates", requireAuth, getOnboardingTemplates);
 app.get("/api/onboarding/status", requireAuth, getOnboardingStatus);
@@ -209,6 +215,18 @@ app.get(
   requireAuth,
   requirePlatformAdmin,
   listAdminAudit
+);
+app.get(
+  "/api/admin/feedback",
+  requireAuth,
+  requirePlatformAdmin,
+  listAdminFeedback
+);
+app.patch(
+  "/api/admin/feedback/:id",
+  requireAuth,
+  requirePlatformAdmin,
+  updateAdminFeedbackStatus
 );
 
 app.get("/api/client", requireAuth, requireReadableSubscription, getClient);

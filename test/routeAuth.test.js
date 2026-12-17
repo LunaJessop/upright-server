@@ -65,6 +65,9 @@ describe("route authentication", () => {
     const adminKeys = keys.filter((key) => key.includes(" /api/admin/"));
     assert.ok(adminKeys.includes("GET /api/admin/clients"));
     assert.ok(adminKeys.includes("GET /api/admin/customers"));
+    assert.ok(adminKeys.includes("GET /api/admin/feedback"));
+    assert.ok(adminKeys.includes("PATCH /api/admin/feedback/:id"));
+    assert.ok(keys.includes("POST /api/feedback"));
     assert.ok(adminKeys.includes("GET /api/admin/customers/:id"));
     assert.ok(adminKeys.includes("GET /api/admin/customers/:id/billing"));
     assert.ok(adminKeys.includes("POST /api/admin/customers/:id/users/:userId/password-reset"));
@@ -84,6 +87,9 @@ describe("route authentication", () => {
     assert.ok(keys.includes("PUT /api/batches/:id/components/:componentId/progress"));
     const apply = calls.find((entry) => routeKey(entry) === "POST /api/onboarding/apply");
     assert.match(apply, /requireFounder/);
+    const submit = calls.find((entry) => routeKey(entry) === "POST /api/feedback");
+    assert.match(submit, /requireAuth/);
+    assert.doesNotMatch(submit, /requirePlatformAdmin/);
     for (const key of adminKeys) {
       const call = calls.find((entry) => routeKey(entry) === key);
       assert.match(call, /requireAuth/);
