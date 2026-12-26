@@ -207,7 +207,8 @@ export async function getAdminCustomer(req, res) {
       ),
       pool.query(
         `SELECT b.id, b.sku, b.status, b.quantity, b.item_id,
-                i.name AS item_name, b.created_at, b.updated_at,
+                COALESCE(i.name, b.item_name, 'Deleted item') AS item_name,
+                b.created_at, b.updated_at,
                 b.start_date, b.end_date,
                 COUNT(*) OVER ()::int AS total
          FROM batches b

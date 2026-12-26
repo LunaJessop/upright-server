@@ -29,7 +29,13 @@ function mockRes() {
   };
 }
 
-function installDeleteDb({ found = true, recipes = [], batches = [] } = {}) {
+function installDeleteDb({
+  found = true,
+  recipes = [],
+  batches = [],
+  itemName = "Soap",
+  deleteError = null,
+} = {}) {
   const queries = [];
   pool.connect = async () => ({
     async query(sql, params = []) {
@@ -44,8 +50,13 @@ function installDeleteDb({ found = true, recipes = [], batches = [] } = {}) {
       if (text.includes("FROM batches")) {
         return { rows: batches.map((label) => ({ label })) };
       }
+      if (text.includes("DELETE FROM items") && deleteError) {
+        throw deleteError;
+      }
       if (text.includes("FROM items")) {
-        return { rows: found ? [{ id: Number(params[0]) }] : [] };
+        return {
+          rows: found ? [{ id: Number(params[0]), name: itemName }] : [],
+        };
       }
       return { rows: [] };
     },
@@ -158,5 +169,61 @@ describe("deleteItem refuses an item that is still in use", { concurrency: 1 }, 
       query.sql.includes("DELETE FROM items")
     );
     assert.ok(deleteAt > -1 && deleteAt < commitAt);
+  });
+
+  it("deletes an item that only has completed or cancelled batches and snapshots the name", async () => {
+    const queries = installDeleteDb({ itemName: "Lavender Soap" });
+    const res = mockRes();
+    await deleteItem(deleteReq(), res);
+
+    assert.equal(res.statusCode, 204);
+    assert.equal(res.ended, true);
+
+    const batchLookup = queries.find((query) => query.sql.includes("FROM batches"));
+    assert.match(batchLookup.sql, /b\.status IN \('planned', 'in_progress'\)/);
+    assert.match(batchLookup.sql, /LEFT JOIN items finished/);
+
+    const batchSnapshot = queries.find(
+      (query) =>
+        query.sql.includes("UPDATE batches") && query.sql.includes("item_name")
+    );
+    const componentSnapshot = queries.find(
+      (query) =>
+        query.sql.includes("UPDATE batch_components") &&
+        query.sql.includes("item_name")
+    );
+    assert.ok(batchSnapshot);
+    assert.ok(componentSnapshot);
+    assert.match(batchSnapshot.sql, /item_id = \$1 AND item_name IS NULL/);
+    assert.match(componentSnapshot.sql, /item_id = \$1 AND item_name IS NULL/);
+    assert.deepEqual(batchSnapshot.params, ["10", "Lavender Soap"]);
+    assert.deepEqual(componentSnapshot.params, ["10", "Lavender Soap"]);
+
+    const snapshotAt = queries.findIndex((query) => query === batchSnapshot);
+    const deleteAt = queries.findIndex((query) =>
+      query.sql.includes("DELETE FROM items")
+    );
+    const commitAt = queries.findIndex((query) => query.sql === "COMMIT");
+    assert.ok(snapshotAt > -1 && snapshotAt < deleteAt && deleteAt < commitAt);
+  });
+
+  it("returns 409 instead of 500 when Postgres rejects the delete with 23503", async () => {
+    const fkError = Object.assign(new Error("update or delete on table items violates foreign key"), {
+      code: "23503",
+    });
+    const queries = installDeleteDb({ deleteError: fkError });
+    const res = mockRes();
+    await deleteItem(deleteReq(), res);
+
+    assert.equal(res.statusCode, 409);
+    assert.equal(
+      res.body.error,
+      "This item is still referenced by other records and cannot be deleted."
+    );
+    assert.ok(queries.some((query) => query.sql === "ROLLBACK"));
+    assert.equal(
+      queries.some((query) => query.sql === "COMMIT"),
+      false
+    );
   });
 });
