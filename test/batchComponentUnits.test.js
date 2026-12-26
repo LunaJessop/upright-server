@@ -57,6 +57,7 @@ function installBatchDb(items, bomByParent) {
             ? [
                 {
                   id: row.id,
+                  name: row.name,
                   make_or_buy: row.make_or_buy,
                   unit_sell_price: row.unit_sell_price,
                   default_unit_price: row.default_unit_price,
@@ -193,6 +194,12 @@ describe("batch component units on create", { concurrency: 1 }, () => {
     assert.equal(inserts[0].params[1], 2);
     assert.equal(inserts[0].params[2], 3);
     assert.equal(inserts[0].params[5], "tbsp");
+    assert.equal(inserts[0].params[6], "Oil");
+    const batchInsert = queries.find((query) =>
+      query.sql.includes("INSERT INTO batches")
+    );
+    assert.match(batchInsert.sql, /item_name/);
+    assert.equal(batchInsert.params[5], "Soap");
     assert.equal(
       queries.some((query) => query.sql.includes("INSERT INTO inventory")),
       false
@@ -468,7 +475,7 @@ describe("batch component units on create", { concurrency: 1 }, () => {
       componentInserts(queries).map((query) => [query.params[1], query.params])
     );
     assert.equal(byItem.size, 2);
-    assert.deepEqual(byItem.get(4).slice(1), [4, 1, null, null, "ea"]);
+    assert.deepEqual(byItem.get(4).slice(1), [4, 1, null, null, "ea", "Blend"]);
     // 6 tbsp + 6 tbsp = 3 fl_oz + 3 fl_oz. Unit stays tbsp.
     assert.equal(byItem.get(2)[2], 6);
     assert.equal(byItem.get(2)[5], "tbsp");
