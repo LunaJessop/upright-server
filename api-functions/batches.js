@@ -8,7 +8,7 @@ import { recordStockDelta } from "../lib/inventoryTransactions.js";
 
 const batchesSelect = `
   SELECT b.*,
-    i.name AS item_name,
+    COALESCE(i.name, b.item_name, 'Deleted item') AS item_name,
     i.unit_of_measure AS item_unit_of_measure,
     COALESCE(b.sku, (SELECT s.sku FROM item_skus s WHERE s.batch_id = b.id LIMIT 1)) AS sku,
     COALESCE(
@@ -36,17 +36,17 @@ const batchesSelect = `
         'quantity_allocated', bc.quantity_allocated,
         'unit_cost_snapshot', bc.unit_cost_snapshot,
         'line_cost', bc.line_cost,
-        'name', ci.name,
+        'name', COALESCE(ci.name, bc.item_name, 'Deleted item'),
         'make_or_buy', ci.make_or_buy,
         'unit_of_measure', COALESCE(bc.unit_of_measure, ci.unit_of_measure))
-        ORDER BY ci.name)
+        ORDER BY COALESCE(ci.name, bc.item_name, 'Deleted item'))
        FROM batch_components bc
-       JOIN items ci ON ci.id = bc.item_id AND ci.client_id = b.client_id
+       LEFT JOIN items ci ON ci.id = bc.item_id AND ci.client_id = b.client_id
        WHERE bc.batch_id = b.id),
       '[]'::json
     ) AS components
   FROM batches b
-  JOIN items i ON i.id = b.item_id AND i.client_id = b.client_id
+  LEFT JOIN items i ON i.id = b.item_id AND i.client_id = b.client_id
 `;
 
 const VALID_PHASE_STATUSES = ["pending", "in_progress", "complete", "skipped"];
@@ -129,6 +129,7 @@ async function insertPhaseGroups(dbClient, batchId, phaseGroups) {
  */
 async function maybeRebuildNestedPhases(dbClient, clientId, batch) {
   if (batch.status === "cancelled" || batch.status === "complete") return false;
+  if (batch.item_id == null) return false;
   const phases = Array.isArray(batch.phases) ? batch.phases : [];
   if (phases.length === 0) return false;
   if (phases.some((phase) => phase.status !== "pending")) return false;
@@ -244,7 +245,7 @@ export async function createBatch(req, res) {
     await dbClient.query("BEGIN");
 
     const { rows: itemRows } = await dbClient.query(
-      `SELECT id, make_or_buy, unit_sell_price, default_unit_price
+      `SELECT id, name, make_or_buy, unit_sell_price, default_unit_price
        FROM items WHERE id = $1 AND client_id = $2`,
       [itemId, clientId]
     );
@@ -264,10 +265,10 @@ export async function createBatch(req, res) {
       finishedItem.unit_sell_price ?? finishedItem.default_unit_price ?? null;
 
     const { rows: batchRows } = await dbClient.query(
-      `INSERT INTO batches (client_id, item_id, quantity, sku, status, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, 'planned', $5, $5)
+      `INSERT INTO batches (client_id, item_id, quantity, sku, status, created_by, updated_by, item_name)
+       VALUES ($1, $2, $3, $4, 'planned', $5, $5, $6)
        RETURNING *`,
-      [clientId, itemId, qty, lotSku, userId]
+      [clientId, itemId, qty, lotSku, userId, finishedItem.name]
     );
     const batch = batchRows[0];
 
@@ -323,8 +324,8 @@ export async function createBatch(req, res) {
       await dbClient.query(
         `INSERT INTO batch_components
            (batch_id, item_id, quantity_allocated, unit_cost_snapshot, line_cost,
-            unit_of_measure)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
+            unit_of_measure, item_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [
           batch.id,
           need.item_id,
@@ -334,6 +335,7 @@ export async function createBatch(req, res) {
           // Copied from the recipe. A legacy unmapped unit already on the
           // BOM is stored as-is so batch creation does not fail for it.
           normalizeUnit(need.entered_unit) || null,
+          need.name,
         ]
       );
     }
@@ -529,7 +531,7 @@ export async function completeBatch(req, res) {
     const { rows: components } = await dbClient.query(
       `SELECT bc.item_id, bc.quantity_allocated, i.make_or_buy, i.unit_of_measure
        FROM batch_components bc
-       JOIN items i ON i.id = bc.item_id AND i.client_id = $2
+       LEFT JOIN items i ON i.id = bc.item_id AND i.client_id = $2
        WHERE bc.batch_id = $1`,
       [id, clientId]
     );

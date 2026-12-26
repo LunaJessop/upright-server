@@ -1365,13 +1365,14 @@ export async function deleteItem(req, res) {
     await dbClient.query("BEGIN");
 
     const owned = await dbClient.query(
-      `SELECT id FROM items WHERE id = $1 AND client_id = $2 FOR UPDATE`,
+      `SELECT id, name FROM items WHERE id = $1 AND client_id = $2 FOR UPDATE`,
       [id, clientId]
     );
     if (owned.rows.length === 0) {
       await dbClient.query("ROLLBACK");
       return res.status(404).json({ error: "Item not found" });
     }
+    const itemName = owned.rows[0].name;
 
     const { rows: recipeRows } = await dbClient.query(
       `SELECT DISTINCT p.name
@@ -1384,9 +1385,9 @@ export async function deleteItem(req, res) {
       [id, clientId]
     );
     const { rows: batchRows } = await dbClient.query(
-      `SELECT DISTINCT COALESCE(NULLIF(btrim(b.sku), ''), finished.name, 'Batch ' || b.id::text) AS label
+      `SELECT DISTINCT COALESCE(NULLIF(btrim(b.sku), ''), finished.name, b.item_name, 'Batch ' || b.id::text) AS label
        FROM batches b
-       JOIN items finished ON finished.id = b.item_id
+       LEFT JOIN items finished ON finished.id = b.item_id
        WHERE b.client_id = $2
          AND b.status IN ('planned', 'in_progress')
          AND (
@@ -1410,6 +1411,18 @@ export async function deleteItem(req, res) {
     }
 
     await dbClient.query(
+      `UPDATE batches
+       SET item_name = $2
+       WHERE item_id = $1 AND item_name IS NULL`,
+      [id, itemName]
+    );
+    await dbClient.query(
+      `UPDATE batch_components
+       SET item_name = $2
+       WHERE item_id = $1 AND item_name IS NULL`,
+      [id, itemName]
+    );
+    await dbClient.query(
       "DELETE FROM bom_items WHERE parent_item_id = $1 OR component_item_id = $1",
       [id]
     );
@@ -1422,6 +1435,11 @@ export async function deleteItem(req, res) {
   } catch (err) {
     await dbClient.query("ROLLBACK");
     console.error(err);
+    if (err?.code === "23503") {
+      return res.status(409).json({
+        error: "This item is still referenced by other records and cannot be deleted.",
+      });
+    }
     res.status(500).json({ error: "Failed to delete item" });
   } finally {
     dbClient.release();

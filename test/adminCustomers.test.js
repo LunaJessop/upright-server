@@ -225,6 +225,10 @@ describe("GET /api/admin/customers/:id", { concurrency: 1 }, () => {
     const batchQuery = queries.find((query) => query.sql.includes("LEFT JOIN items"));
     assert.equal(batchQuery.params[1], 50);
     assert.match(batchQuery.sql, /i\.client_id = b\.client_id/);
+    assert.match(
+      batchQuery.sql,
+      /COALESCE\(i\.name, b\.item_name, 'Deleted item'\) AS item_name/
+    );
   });
 
   it("returns 404 for an unknown account and 400 for a bad id", async () => {
